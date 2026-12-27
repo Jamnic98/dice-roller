@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Full-bleed background so the legacy icon looks right on round launchers. -->
+    <path
+        android:fillColor="#1B5EEB"
+        android:pathData="M0,0h108v108h-108z" />
+    <!-- Die body -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M30,30h48a6,6 0 0 1 6,6v36a6,6 0 0 1 -6,6h-48a6,6 0 0 1 -6,-6v-36a6,6 0 0 1 6,-6z" />
+    <!-- Five pips -->
+    <path
+        android:fillColor="#1B5EEB"
+        android:pathData="M42,42m-5,0a5,5 0 1,0 10,0a5,5 0 1,0 -10,0" />
+    <path
+        android:fillColor="#1B5EEB"
+        android:pathData="M66,42m-5,0a5,5 0 1,0 10,0a5,5 0 1,0 -10,0" />
+    <path
+        android:fillColor="#1B5EEB"
+        android:pathData="M54,54m-5,0a5,5 0 1,0 10,0a5,5 0 1,0 -10,0" />
+    <path
+        android:fillColor="#1B5EEB"
+        android:pathData="M42,66m-5,0a5,5 0 1,0 10,0a5,5 0 1,0 -10,0" />
+    <path
+        android:fillColor="#1B5EEB"
+        android:pathData="M66,66m-5,0a5,5 0 1,0 10,0a5,5 0 1,0 -10,0" />
+</vector>
