@@ -1,9 +1,8 @@
 # Stages 1–2 brief — one D6: tap to roll, then shake + bounce
 
 Read `AGENTS.md` and `docs/architecture.md` first. Implement IN ORDER, running
-the full build+lint+tests after each stage. Work in the repo root (the git
-repo is the current directory's `superduper/` folder if you start one level
-above — `pwd` and `ls` first).
+the full build+lint+tests after each stage. Work in the repo root:
+`~/programming/projects/dice-roller` (GitHub: Jamnic98/dice-roller).
 
 ## Stage 1 — one D6, tap to roll
 

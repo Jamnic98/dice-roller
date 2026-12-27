@@ -2,8 +2,8 @@
 
 Read `AGENTS.md`, `docs/architecture.md`, and the existing code first (stages
 1–2 are implemented and committed: `c67af17`, `db8642a`). Implement IN ORDER,
-running the full build+lint+tests after each stage. Repo root is the current
-directory's `superduper/` folder if you start one level above — `pwd`/`ls` first.
+running the full build+lint+tests after each stage. Repo root:
+`~/programming/projects/dice-roller` (GitHub: Jamnic98/dice-roller).
 
 ## Stage 3 — two dice with collisions
 
