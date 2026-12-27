@@ -2,6 +2,7 @@ package com.jamnic.diceroller.physics
 
 import com.jamnic.diceroller.geometry.Polyhedra
 import com.jamnic.diceroller.geometry.Vec3
+import kotlin.math.abs
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -129,20 +130,42 @@ class PhysicsEngineThrowTest {
 
     @Test
     fun strengthScalesImpulseAndSpin() {
+        // Contract updated for the roll-coupled tumble (user-requested design):
+        // spin is derived from velocity (end-over-end roll), so it scales with
+        // the impulse, and its axis is perpendicular to the direction of travel.
         val engine = newEngine(3L)
+        engine.setGeometry(boundaryRadiusDp = 100f, dieRadiusDp = 20f)
         engine.throwDie(value = 1, strength = 0f, direction = Vec3.X)
         val slowSpeed = engine.die.velocity.length()
         val slowSpin = engine.die.angularVelocity.length()
+        val slowAxisDotVel = axisDotVelocity(engine.die)
         engine.throwDie(value = 1, strength = 1f, direction = Vec3.X)
         val fastSpeed = engine.die.velocity.length()
         val fastSpin = engine.die.angularVelocity.length()
+        val fastAxisDotVel = axisDotVelocity(engine.die)
 
         assertEquals(PhysicsConfig.THROW_IMPULSE_MIN, slowSpeed, 1e-3f)
         assertEquals(PhysicsConfig.THROW_IMPULSE_MAX, fastSpeed, 1e-3f)
-        assertEquals(PhysicsConfig.THROW_SPIN_MIN, slowSpin, 1e-3f)
-        assertEquals(PhysicsConfig.THROW_SPIN_MAX, fastSpin, 1e-3f)
         assertTrue(fastSpeed > slowSpeed)
-        assertTrue(fastSpin > slowSpin)
+        assertTrue("spin must scale with throw strength", fastSpin > slowSpin)
+        assertTrue("slow throw should still roll", slowSpin > 1f)
+        // Roll axis is perpendicular to the direction of travel (end-over-end),
+        // up to the chaotic free-spin component.
+        assertTrue("roll axis not perpendicular to motion: $slowAxisDotVel",
+            abs(slowAxisDotVel) < 0.5f)
+        assertTrue("roll axis not perpendicular to motion: $fastAxisDotVel",
+            abs(fastAxisDotVel) < 0.5f)
+    }
+
+    /** |dot(spin axis, velocity direction)| — ~0 for a proper end-over-end roll. */
+    private fun axisDotVelocity(body: DieBody): Float {
+        val spin = body.angularVelocity.length()
+        val speed = body.velocity.length()
+        if (spin < 1e-6f || speed < 1e-6f) return 0f
+        val dot = (body.angularVelocity.x * body.velocity.x +
+            body.angularVelocity.y * body.velocity.y +
+            body.angularVelocity.z * body.velocity.z) / (spin * speed)
+        return dot
     }
 
     @Test

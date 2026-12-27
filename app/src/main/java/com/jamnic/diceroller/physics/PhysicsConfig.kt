@@ -20,15 +20,45 @@ object PhysicsConfig {
     const val LINEAR_DAMPING = 3.0f
     const val ANGULAR_DAMPING = 2.2f
 
-    // --- Settling ---
-    /** Linear speed below which the die counts as "slow" (dp/s). */
-    const val SETTLE_SPEED_THRESHOLD = 8f
-    /** Spin below which the die counts as "slow" (rad/s). */
-    const val SETTLE_SPIN_THRESHOLD = 1.2f
-    /** How long the die must stay below both thresholds before settling starts (s). */
-    const val SETTLE_DURATION = 0.15f
-    /** Duration of the slerp that brings the rolled face to +Z (s). */
-    const val SETTLE_TIME = 0.45f
+    // --- Landing: face steered up during the tumble, then a Z-axis-only
+    // presentation spin that brings the number into view ---
+    /**
+     * During the tumble the winning face's normal is continuously steered
+     * toward +Z (toward the viewer) at a CONSTANT moderate rate, so it
+     * converges early and never surges late. Only the tilt is corrected; the
+     * in-plane angle stays free until the final presentation spin.
+     */
+    const val NORMAL_STEER_RATE = 10f    // 1/s (desired exponential approach rate)
+    /** Steering may use at most this share of the current spin as its speed budget. */
+    const val STEER_SHARE = 1.5f
+    /** Floor for the steering speed budget so late convergence still finishes (rad/s). */
+    const val MIN_STEER_SPEED = 1.2f
+    /** Settle thresholds — all must hold together: */
+    const val SETTLE_SPIN_EPS = 0.5f          // rad/s
+    const val SETTLE_SPEED_EPS = 4f           // dp/s
+    const val SETTLE_NORMAL_EPS_RAD = 0.052f  // ~3 deg: winning face essentially up
+    const val SETTLE_SUSTAIN_SECONDS = 0.05f
+    /**
+     * Final presentation: a scripted rotation around the Z axis ONLY (the axis
+     * pointing perpendicularly out through the screen) that spins the settled
+     * face's number upright into view. Bounded peak speed, eased in and out;
+     * no rotation around any other axis, ever.
+     */
+    const val Z_PEAK_SPEED = 4.5f        // rad/s
+    const val Z_MIN_TIME = 0.15f         // s
+    const val Z_MAX_TIME = 1.2f          // s
+    const val Z_ANGLE_EPS_RAD = 0.035f   // ~2 deg: skip the spin if already upright
+
+    // --- Roll-coupled tumble: a proper die roll ---
+    /** Roll spin magnitude = speed / radius x this factor: the die tumbles end-over-end along its motion. */
+    const val ROLL_SPIN_FACTOR = 1.2f
+    /** Radius floor/ceil for the roll coupling (dp) and cap on roll spin (rad/s). */
+    const val MIN_ROLL_RADIUS_DP = 10f
+    const val MAX_ROLL_SPIN = 25f
+    /** Chaotic free-spin component on top of the roll (rad/s), decaying faster than the roll. */
+    const val FREE_SPIN_MIN = 2f
+    const val FREE_SPIN_MAX = 6f
+    const val FREE_SPIN_DAMPING = 3.5f  // 1/s
 
     // --- Stage 2: throw ---
     /** Linear impulse at strength 0 (dp/s). */
@@ -45,6 +75,23 @@ object PhysicsConfig {
     const val RESTITUTION = 0.55f
     /** Impacts below this speed (dp/s) do not emit a Bounced event. */
     const val BOUNCE_MIN_IMPACT = 20f
+
+    // --- Stage 3: two dice, die-vs-die collision ---
+    /** Die-vs-die restitution in [0,1); < 1 so collisions never add energy. */
+    const val DIE_DIE_RESTITUTION = 0.5f
+    /** Die-die impacts below this speed (dp/s) do not emit a Bounced event. */
+    const val DIE_DIE_MIN_IMPACT = 20f
+    /** Overlap (dp) at or below which two dice count as touching, not colliding. */
+    const val COLLISION_SLOP_DP = 0.05f
+    /** Position-solver iterations per step for overlap/boundary resolution. */
+    const val POSITION_SOLVER_ITERATIONS = 16
+    /** Random jitter (radians) added to each die's throw direction in multi-die throws. */
+    const val THROW_DIRECTION_JITTER_RADIANS = 0.35f
+    /**
+     * Distance of dice from the screen center in the initial multi-die layout,
+     * as a fraction of the free radius (boundary radius - die radius).
+     */
+    const val INITIAL_DIE_OFFSET_FRACTION = 0.5f
 
     // --- Stage 2: shake detection ---
     /** Acceleration-magnitude swing (m/s^2) inside the window that counts as a shake. */
