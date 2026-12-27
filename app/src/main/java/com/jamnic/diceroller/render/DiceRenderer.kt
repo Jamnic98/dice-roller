@@ -12,7 +12,6 @@ import androidx.compose.ui.graphics.nativeCanvas
 import com.jamnic.diceroller.geometry.Polyhedra
 import com.jamnic.diceroller.geometry.Vec3
 import com.jamnic.diceroller.physics.DieBody
-import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.max
 
@@ -77,13 +76,15 @@ fun DrawScope.drawDie(
         val centroid = project(c3)
         val perspScale = cameraDist / (cameraDist - c3.z)
 
-        // Text rotation: project the centroid and a point offset along a face
-        // tangent; the 2D direction between them is the text baseline angle.
-        val ref = if (abs(nWorld.x) < 0.9f) Vec3.X else Vec3.Y
-        val tangent = q.rotate(nWorld.cross(ref).normalized()) * (modelToPx * 0.5f)
+        // Text rotation: project the centroid and a point offset along the
+        // face's canonical text baseline; the 2D direction between them is
+        // the text baseline angle (upright once the face settles onto +Z).
+        val baselineWorld = q.rotate(face.textBaseline)
         val o0 = project(c3)
-        val o1 = project(c3 + tangent)
-        val textAngle = atan2(o1.y - o0.y, o1.x - o0.x)
+        val o1 = project(c3 + baselineWorld * (modelToPx * 0.5f))
+        val dx = o1.x - o0.x
+        val dy = o1.y - o0.y
+        val textAngle = if (dx * dx + dy * dy > 1e-6f) atan2(dy, dx) else 0f
 
         val brightness = (AMBIENT + DIFFUSE * max(0f, nWorld.dot(LIGHT))).coerceIn(0f, 1f)
         ProjectedFace(

@@ -29,6 +29,9 @@ data class Quaternion(val w: Float, val x: Float, val y: Float, val z: Float) {
 
     fun dot(o: Quaternion): Float = w * o.w + x * o.x + y * o.y + z * o.z
 
+    /** Conjugate; equals the inverse for unit quaternions. */
+    fun conjugate(): Quaternion = Quaternion(w, -x, -y, -z)
+
     fun normalized(): Quaternion {
         val len = sqrt(w * w + x * x + y * y + z * z)
         if (len < 1e-6f) return IDENTITY

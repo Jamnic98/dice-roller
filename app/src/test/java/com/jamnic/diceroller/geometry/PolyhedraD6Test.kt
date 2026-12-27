@@ -73,4 +73,23 @@ class PolyhedraD6Test {
         assertEquals(Vec3.Z, d6.faceNormalForValue(3))
         assertEquals(0f, abs(d6.faceNormalForValue(3).dot(Vec3.Z)) - 1f, 1e-5f)
     }
+
+    @Test
+    fun textBaselineIsPerpendicularToNormal() {
+        for (face in d6.faces) {
+            assertEquals(0f, face.textBaseline.dot(face.normal), 1e-4f)
+            assertEquals(1f, face.textBaseline.length(), 1e-4f)
+        }
+    }
+
+    @Test
+    fun textBaselineEndsUprightWhenFaceSettlesToViewer() {
+        // The settle target is the minimal rotation bringing the face normal
+        // onto +Z; the number baseline must then map to world +X (upright).
+        for (face in d6.faces) {
+            val settle = Quaternion.rotationBetween(face.normal, Vec3.Z)
+            val baselineWorld = settle.rotate(face.textBaseline).normalized()
+            assertEquals("face ${face.value} baseline not upright", 1f, baselineWorld.dot(Vec3.X), 1e-4f)
+        }
+    }
 }

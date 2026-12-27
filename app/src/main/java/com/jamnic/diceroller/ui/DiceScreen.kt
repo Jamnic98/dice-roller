@@ -78,11 +78,17 @@ fun DiceScreen(state: DiceGameState, modifier: Modifier = Modifier) {
 
         val res = state.result
         if (res != null && !state.moving) {
+            // Show the total on the opposite side of the settled die (physics
+            // +y renders as screen-down) so text and die never overlap.
+            val dieBelowCenter = state.engine.die.position.y > 0f
+            val pad = minDp * 0.16f
             Text(
                 text = "Total: ${res.total}",
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = minDp * 0.16f),
+                modifier = if (dieBelowCenter) {
+                    Modifier.align(Alignment.TopCenter).padding(top = pad)
+                } else {
+                    Modifier.align(Alignment.BottomCenter).padding(bottom = pad)
+                },
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onBackground,
             )
