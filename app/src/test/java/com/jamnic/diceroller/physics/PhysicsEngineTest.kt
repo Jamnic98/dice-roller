@@ -113,4 +113,34 @@ class PhysicsEngineTest {
             prev = now
         }
     }
+
+    /**
+     * Cold-launch regression: a persisted multi-dice selection is applied in
+     * onCreate BEFORE the first composition sets the real geometry, so dice
+     * are first laid out with the default radius and no boundary. Once
+     * setGeometry applies the real radius they must be re-laid-out — never
+     * left overlapping.
+     */
+    @Test
+    fun coldLaunchSelectionDoesNotOverlapAfterGeometryArrives() {
+        repeat(20) { seed ->
+            val engine = newEngine(seed.toLong())
+            // onCreate path: selection applied before any geometry is known.
+            engine.setDieCount(2)
+            // First composition path: real round-screen geometry arrives later.
+            engine.setGeometry(boundaryRadiusDp = 203f, dieRadiusDp = 60.9f)
+            val (a, b) = engine.dice
+            val dist = (a.position - b.position).length()
+            assertTrue(
+                "dice overlap after cold launch (seed $seed): dist=$dist, radii=${a.radius}+${b.radius}",
+                dist >= a.radius + b.radius - 1e-3f,
+            )
+            for (d in engine.dice) {
+                assertTrue(
+                    "die outside boundary after cold launch (seed $seed)",
+                    d.position.length() + d.radius <= 203f + 1e-3f,
+                )
+            }
+        }
+    }
 }

@@ -2,7 +2,6 @@ package com.jamnic.diceroller.ui
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
@@ -15,7 +14,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
@@ -23,18 +21,19 @@ import androidx.compose.ui.unit.dp
 import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.Text
 import com.jamnic.diceroller.physics.PhysicsConfig
+import com.jamnic.diceroller.render.dieColor
 import com.jamnic.diceroller.render.drawDie
-
-/** Bright solid base color per die type (D6 = blue). */
-private val D6_COLOR = Color(0xFF1E88E5)
+import kotlin.math.sqrt
 
 /**
- * One or two D6 on the round screen (stage 3). Tap anywhere rolls: the results
- * are picked first, then the dice tumble and settle showing those values.
- * The total is shown once all dice have settled. A small TEMPORARY 1x/2x
- * toggle (top, inside the safe zone) switches the die count until the stage-5
- * menu replaces it. Everything stays inside the round-screen safe zone
- * (containment radius = min(width,height)/2 - margin).
+ * One or two dice of the selected type on the round screen (stages 3-4).
+ * Tap anywhere rolls: the results are picked first, then the dice tumble and
+ * settle showing those values, numbers upright. The total is shown once all
+ * dice have settled. D100 is one roll of two D10 meshes (tens + ones labels).
+ * The page is intentionally button-free so dice are never covered: the back
+ * button opens the separate die-select page (DieSelectScreen), which also
+ * hosts the 1/2-dice count selector. Everything stays inside the round-screen
+ * safe zone (containment radius = min(width,height)/2 - margin).
  */
 @Composable
 fun DiceScreen(state: DiceGameState, modifier: Modifier = Modifier) {
@@ -47,6 +46,8 @@ fun DiceScreen(state: DiceGameState, modifier: Modifier = Modifier) {
         contentAlignment = Alignment.Center,
     ) {
         val minDp: Dp = if (maxWidth < maxHeight) maxWidth else maxHeight
+        // Containment circle keeps clear of the round edge only — the page has
+        // no buttons, so dice use the full safe zone.
         val boundaryDp = minDp / 2f - PhysicsConfig.SCREEN_MARGIN_DP.dp
         val dieRadiusDp = boundaryDp * PhysicsConfig.DIE_RADIUS_FRACTION
 
@@ -72,54 +73,61 @@ fun DiceScreen(state: DiceGameState, modifier: Modifier = Modifier) {
         Canvas(modifier = Modifier.fillMaxSize()) {
             @Suppress("UNUSED_VARIABLE")
             val frame = state.frame // read state so the draw invalidates each step
-            for (body in state.engine.dice) {
+            state.engine.dice.forEachIndexed { i, body ->
                 drawDie(
                     solid = state.solid,
                     body = body,
                     centerPx = Offset(size.width / 2f, size.height / 2f),
                     pixelsPerDp = density.density,
                     radiusPx = dieRadiusDp.value * density.density,
-                    baseColor = D6_COLOR,
+                    baseColor = dieColor(state.dieType, i),
+                    labelFor = { faceValue -> state.labelFor(i, faceValue) },
                 )
             }
         }
 
-        // TEMPORARY 1x/2x toggle (stage 5 replaces it with the swipe-up menu).
-        // Marked TEMPORARY on purpose; consumes taps so it does not roll.
-        Text(
-            text = "TEMP ${state.dieCount}\u00D7",
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .padding(top = minDp * 0.06f)
-                .clip(RoundedCornerShape(50))
-                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                .clickable { state.changeDieCount(if (state.dieCount == 1) 2 else 1) }
-                .padding(horizontal = 10.dp, vertical = 4.dp),
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-
         val res = state.result
         if (res != null && !state.moving) {
-            // Show the total on the opposite side of the settled dice (physics
-            // +y renders as screen-down) so text and dice never overlap. If the
-            // dice rest below center the text goes to the top, below the
-            // TEMPORARY toggle.
-            val meanY = state.engine.dice.map { it.position.y }.average()
+            // Show the total in whichever of the two free slots (top / bottom
+            // inside the round safe zone) has more clearance from the settled
+            // dice, on a translucent chip so it stays readable even if a die
+            // rests nearby. The roll page has no buttons: back opens the
+            // die-select page.
             val text = if (res.values.size > 1) {
                 "Total: ${res.total}  (${res.values.joinToString(" + ")})"
             } else {
                 "Total: ${res.total}"
             }
+            val halfScreen = minDp.value / 2f
+            val topSlotY = -(halfScreen - 30f - 11f)    // text center, dp from center
+            val bottomSlotY = halfScreen - 66f - 11f
+            val dice = state.engine.dice
+            fun clearance(slotY: Float): Float {
+                val halfWidth = 70f
+                val halfHeight = 11f
+                return dice.minOfOrNull { die ->
+                    val dx = maxOf(kotlin.math.abs(die.position.x) - halfWidth, 0f)
+                    val dy = maxOf(kotlin.math.abs(die.position.y - slotY) - halfHeight, 0f)
+                    sqrt(dx * dx + dy * dy) - die.radius
+                } ?: Float.MAX_VALUE
+            }
+            val atTop = clearance(topSlotY) >= clearance(bottomSlotY)
             Text(
                 text = text,
-                modifier = if (meanY > 0f) {
-                    Modifier.align(Alignment.TopCenter).padding(top = minDp * 0.06f + 26.dp)
-                } else {
-                    Modifier.align(Alignment.BottomCenter).padding(bottom = minDp * 0.16f)
-                },
+                modifier = (
+                    if (atTop) {
+                        Modifier.align(Alignment.TopCenter).padding(top = 30.dp)
+                    } else {
+                        Modifier.align(Alignment.BottomCenter).padding(bottom = 66.dp)
+                    }
+                    )
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(
+                        MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.92f)
+                    )
+                    .padding(horizontal = 8.dp, vertical = 3.dp),
                 style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onBackground,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
     }

@@ -81,4 +81,31 @@ class DiceRollerTest {
     fun invalidCountRejected() {
         roller.roll(DieType.D6, 3)
     }
+
+    @Test
+    fun allTypes_countTwo_totalsAreSumOfValues() {
+        for (type in DieType.values()) {
+            if (type == DieType.D100) continue
+            repeat(2_000) {
+                val res = roller.roll(type, 2)
+                assertEquals("${type.label} count=2 values", 2, res.values.size)
+                assertTrue(res.values.all { it in 1..type.faceCount })
+                assertEquals("${type.label} total", res.values.sum(), res.total)
+                assertTrue("${type.label} total range", res.total in 2..2 * type.faceCount)
+            }
+        }
+    }
+
+    @Test
+    fun d100_zeroZeroCaseOccurs() {
+        var zeroZero = 0
+        repeat(10_000) {
+            val res = roller.roll(DieType.D100, 1)
+            if (res.values[0] == 0 && res.values[1] == 0) {
+                zeroZero++
+                assertEquals(100, res.total)
+            }
+        }
+        assertTrue("00+0 never occurred in 10k rolls", zeroZero > 0)
+    }
 }

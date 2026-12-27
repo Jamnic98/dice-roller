@@ -35,7 +35,7 @@ import kotlin.random.Random
  */
 class PhysicsEngine(
     private val random: Random,
-    private val solid: Polyhedra.Solid,
+    private var solid: Polyhedra.Solid,
 ) {
 
     /** Per-die simulation bookkeeping around a [DieBody]. */
@@ -85,6 +85,28 @@ class PhysicsEngine(
     fun setGeometry(boundaryRadiusDp: Float, dieRadiusDp: Float) {
         boundaryRadius = boundaryRadiusDp
         for (s in sims) s.body.radius = dieRadiusDp
+        // Dice laid out before the geometry was known (e.g. a persisted
+        // multi-dice selection applied in onCreate, before the first
+        // composition) sit at stale offsets that overlap once the real radius
+        // is applied. Re-lay them out whenever nothing is moving so resting
+        // dice never render overlapping; a roll in progress keeps its positions.
+        if (allSettled) layoutDice()
+        resolvePositions(moveSettled = true, slop = 0f)
+    }
+
+    /**
+     * Switches the die solid (stage 4 die-type selector). Any in-progress
+     * motion is cancelled and all dice restart settled with identity
+     * orientation; positions are kept (re-resolved against overlap).
+     */
+    fun setSolid(newSolid: Polyhedra.Solid) {
+        if (newSolid === solid) return
+        solid = newSolid
+        for (s in sims) {
+            s.cancelMotion()
+            s.body.orientation = Quaternion.IDENTITY
+            s.body.targetValue = 1
+        }
         resolvePositions(moveSettled = true, slop = 0f)
     }
 

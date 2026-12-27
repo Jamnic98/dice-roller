@@ -5,6 +5,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.jamnic.diceroller.dice.DiceRoller
+import com.jamnic.diceroller.dice.DieLabels
 import com.jamnic.diceroller.dice.DieType
 import com.jamnic.diceroller.dice.RollResult
 import com.jamnic.diceroller.geometry.Polyhedra
@@ -22,19 +23,30 @@ import kotlin.random.Random
  * FIRST via [DiceRoller]; the physics engine then throws/tumbles the dice so
  * the rolled faces settle toward the viewer.
  *
- * Stage 3: supports 1 or 2 dice of the same type ([dieCount], changed through
- * the TEMPORARY 1x/2x toggle until the stage-5 menu exists). Both dice throw
- * together; the total is the sum of their values.
+ * Stage 3: 1 or 2 dice of the same type ([dieCount]).
+ * Stage 4: all die types ([dieType]). D100 is ONE
+ * roll of TWO D10 meshes (tens + ones) and ignores [dieCount]; per-die face
+ * values and labels come from [DieLabels]. Type and count are chosen on the
+ * separate die-select page (DieSelectScreen) and persisted via SettingsStore.
  */
 class DiceGameState(private val random: Random = Random.Default) {
 
-    val solid: Polyhedra.Solid = Polyhedra.D6
     private val roller = DiceRoller(random)
-    val engine = PhysicsEngine(random, solid)
+    val engine = PhysicsEngine(random, Polyhedra.D6)
 
-    /** Number of dice rolled together (1 or 2). TEMPORARY until stage 5. */
+    /** Currently selected die type (chosen on the die-select page). */
+    var dieType by mutableStateOf(DieType.D6)
+        private set
+
+    /** User-facing die count (1 or 2). D100 always rolls two D10 meshes. */
     var dieCount by mutableStateOf(1)
         private set
+
+    /** Mesh of the currently selected type (D100 reuses the D10 mesh twice). */
+    val solid: Polyhedra.Solid get() = Polyhedra.solidFor(dieType)
+
+    /** Number of dice meshes on screen (D100 = two D10s, else [dieCount]). */
+    val meshCount: Int get() = if (dieType == DieType.D100) 2 else dieCount
 
     var result by mutableStateOf<RollResult?>(null)
         private set
@@ -50,16 +62,32 @@ class DiceGameState(private val random: Random = Random.Default) {
     var onLanded: (() -> Unit)? = null
 
     /**
-     * TEMPORARY 1x/2x toggle (replaced by the stage-5 menu). Cancels any
-     * in-progress roll and re-lays-out the dice without overlap.
+     * Selects the die type (from the die-select page or a deep link). Cancels
+     * any in-progress roll; D100 switches to two D10 meshes.
+     */
+    fun selectType(type: DieType) {
+        if (type == dieType) return
+        dieType = type
+        engine.setSolid(solid)
+        engine.setDieCount(meshCount)
+        result = null
+        moving = false
+        frame++ // invalidate the Canvas: at-rest engine changes must redraw
+    }
+
+    /**
+     * Sets the 1/2-dice count (from the die-select page or a deep link).
+     * Cancels any in-progress roll. D100 ignores the count (always two D10
+     * meshes).
      */
     fun changeDieCount(count: Int) {
         require(count == 1 || count == 2) { "count must be 1 or 2, was $count" }
         if (count == dieCount) return
         dieCount = count
-        engine.setDieCount(count)
+        engine.setDieCount(meshCount)
         result = null
         moving = false
+        frame++ // invalidate the Canvas: at-rest engine changes must redraw
     }
 
     /** Tap: throw with a medium fixed strength in a random direction. */
@@ -69,18 +97,27 @@ class DiceGameState(private val random: Random = Random.Default) {
 
     /**
      * Shake (or tap): pick the result FIRST, then throw all dice with the given
-     * strength (0..1) and screen-plane direction.
+     * strength (0..1) and screen-plane direction. Each die's target face value
+     * is mapped from its raw rolled value via [DieLabels].
      */
     fun throwWithStrength(strength: Float, direction: Vec3) {
-        val res = roller.roll(DieType.D6, dieCount)
+        val res = roller.roll(dieType, dieCount)
         result = res
-        engine.throwAll(res.values, strength, direction)
+        val faceValues = res.values.mapIndexed { i, raw ->
+            DieLabels.faceValue(dieType, i, raw)
+        }
+        engine.throwAll(faceValues, strength, direction)
         moving = true
     }
+
+    /** Label drawn on the face showing [faceValue] on die [dieIndex]. */
+    fun labelFor(dieIndex: Int, faceValue: Int): String =
+        DieLabels.label(dieType, dieIndex, faceValue)
 
     /** Updates the containment circle and die radius (dp). Idempotent. */
     fun setGeometry(boundaryRadiusDp: Float, dieRadiusDp: Float) {
         engine.setGeometry(boundaryRadiusDp, dieRadiusDp)
+        frame++ // setGeometry runs after the first draw; force a redraw
     }
 
     /** Advances physics by [dtSeconds]; call only from the frame loop. */

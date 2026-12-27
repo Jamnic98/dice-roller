@@ -21,7 +21,8 @@ import kotlin.math.max
 private const val AMBIENT = 0.45f
 private const val DIFFUSE = 0.55f
 private const val CAMERA_DISTANCE_FACTOR = 3.5f
-private const val FRONT_FACE_Z = 0.05f
+/** Grazing-angle margin for the camera visibility test (fraction of view distance). */
+private const val VISIBILITY_EPS = 0.02f
 private val LIGHT = Vec3(0.35f, 0.5f, 1f).normalized()
 
 /** Glyph-space text size: 1 glyph unit ≈ one face radius in px. */
@@ -38,6 +39,7 @@ private const val MIN_GLYPH_UNIT_PX = 6f
 
 private class ProjectedFace(
     val face: Polyhedra.Face,
+    val label: String,
     val points: List<Offset>,
     val depth: Float,
     val normalWorld: Vec3,
@@ -60,6 +62,8 @@ private class ProjectedFace(
  * @param centerPx screen center in pixels
  * @param pixelsPerDp converts the body's dp position to pixels
  * @param radiusPx die circumradius in pixels
+ * @param labelFor maps a face value to the text drawn on that face (default:
+ *   the value itself; D100 dice pass tens/ones labels like "00".."90"/"0".."9")
  */
 fun DrawScope.drawDie(
     solid: Polyhedra.Solid,
@@ -68,6 +72,7 @@ fun DrawScope.drawDie(
     pixelsPerDp: Float,
     radiusPx: Float,
     baseColor: Color,
+    labelFor: (Int) -> String = { it.toString() },
 ) {
     val cameraDist = radiusPx * CAMERA_DISTANCE_FACTOR
     val circum = solid.vertices.maxOf { it.length() }
@@ -107,8 +112,15 @@ fun DrawScope.drawDie(
             (1f / points.size)
         val axisRight = project(c3 + rightWorld * glyphUnit) - originProjected
         val axisDown = project(c3 + downWorld * glyphUnit) - originProjected
+        // Proper camera-based visibility: the camera sits at (0, 0, cameraDist)
+        // in this world space, so a face is visible when its normal points toward
+        // the camera — not merely when normal.z > 0. This keeps numbers on every
+        // genuinely visible face (including side faces of an off-center die at
+        // rest) instead of hiding them behind a crude z-threshold.
+        val toCamera = Vec3(0f, 0f, cameraDist) - c3
+        val visible = nWorld.dot(toCamera) > VISIBILITY_EPS * toCamera.length()
         val textMatrix = buildTextMatrix(
-            nWorld,
+            visible,
             visualCenter,
             visualCenter + axisRight,
             visualCenter + axisDown,
@@ -117,6 +129,7 @@ fun DrawScope.drawDie(
         val brightness = (AMBIENT + DIFFUSE * max(0f, nWorld.dot(LIGHT))).coerceIn(0f, 1f)
         ProjectedFace(
             face = face,
+            label = labelFor(face.value),
             points = points,
             depth = depth,
             normalWorld = nWorld,
@@ -151,15 +164,16 @@ fun DrawScope.drawDie(
  * Affine transform mapping glyph space (origin at the face centroid, +x along
  * the face's text baseline, +y down the face) onto the screen. Returns null
  * for back-facing or near-degenerate (edge-on) faces so no mirrored or
- * garbled numbers are drawn.
+ * garbled numbers are drawn. [visible] comes from the camera-based visibility
+ * test in [drawDie].
  */
 private fun buildTextMatrix(
-    normalWorld: Vec3,
+    visible: Boolean,
     p0: Offset,
     p1: Offset,
     p2: Offset,
 ): Matrix? {
-    if (normalWorld.z <= FRONT_FACE_Z) return null
+    if (!visible) return null
     val ax = p1.x - p0.x
     val ay = p1.y - p0.y
     val bx = p2.x - p0.x
@@ -180,17 +194,24 @@ private fun buildTextMatrix(
     return if (matrix.setPolyToPoly(src, 0, dst, 0, 3)) matrix else null
 }
 
-/** Draws the face value through the face's own glyph-space transform. */
+/** Draws the face label through the face's own glyph-space transform. */
 private fun DrawScope.drawFaceNumber(pf: ProjectedFace) {
     val matrix = pf.textMatrix ?: return
     drawIntoCanvas { canvas ->
-        val textSize = TEXT_SIZE_GLYPH_UNITS * GLYPH_SPACE_SCALE
+        val baseSize = TEXT_SIZE_GLYPH_UNITS * GLYPH_SPACE_SCALE
         val paint = Paint().apply {
             isAntiAlias = true
             color = android.graphics.Color.WHITE
             textAlign = Paint.Align.CENTER
-            this.textSize = textSize
+            textSize = baseSize
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        }
+        // Shrink multi-character labels (D100 "00".."90") so they fit the face:
+        // keep the measured width within ~1.6 face radii (glyph units).
+        val maxWidth = 1.6f * GLYPH_SPACE_SCALE
+        val measured = paint.measureText(pf.label)
+        if (measured > maxWidth) {
+            paint.textSize = baseSize * maxWidth / measured
         }
         val native = canvas.nativeCanvas
         native.save()
@@ -198,9 +219,9 @@ private fun DrawScope.drawFaceNumber(pf: ProjectedFace) {
         // Baseline offset ≈ half the cap height so the glyph is vertically
         // centered on the face center in glyph space.
         native.drawText(
-            pf.face.value.toString(),
+            pf.label,
             0f,
-            textSize * 0.35f,
+            paint.textSize * 0.35f,
             paint,
         )
         native.restore()

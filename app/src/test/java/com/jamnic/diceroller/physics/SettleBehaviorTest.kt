@@ -32,8 +32,8 @@ class SettleBehaviorTest {
         const val SLOW_SPIN_RAD_S = 1.0f
         const val MAX_NORMAL_FLARE_DEG = 8f
         const val MAX_NON_Z_ROTATION_DEG = 15f
-        /** Max single-frame rotation during the first 0.3s (no snap at throw time). */
-        const val MAX_EARLY_FRAME_DELTA_DEG = 40f
+        /** Early frame delta may not exceed this multiple of the throw spin alone. */
+        const val MAX_EARLY_DELTA_SPIN_MULTIPLE = 2.6f
     }
 
     private fun angleDeg(a: Quaternion, b: Quaternion): Float {
@@ -58,6 +58,9 @@ class SettleBehaviorTest {
     )
 
     private fun runThrow(engine: PhysicsEngine, solid: Polyhedra.Solid, value: Int): Metrics {
+        // Bound: steering may at most ~double the tumble speed (share 1.5 + spin).
+        val spin0 = engine.die.angularVelocity.length()
+        val earlyBoundDeg = MAX_EARLY_DELTA_SPIN_MULTIPLE * spin0 * dt * (180f / Math.PI.toFloat()) + 2f
         var t = 0f
         var slowReached = false
         var normalAngleAtSlow = 0f
@@ -86,6 +89,8 @@ class SettleBehaviorTest {
             prev = now
         }
         assertTrue("did not settle within ${maxSimSeconds}s", engine.die.settled)
+        assertTrue("snap at throw time: ${earlyMaxDelta} deg/frame > $earlyBoundDeg bound",
+            earlyMaxDelta <= earlyBoundDeg)
         val q = engine.die.orientation
         val nFinal = q.rotate(solid.faceNormalForValue(value)).normalized()
         val baseline = q.rotate(solid.faceForValue(value).textBaseline).normalized()
@@ -119,8 +124,6 @@ class SettleBehaviorTest {
                     if (m.nonZRotationDeg > worstNonZ) worstNonZ = m.nonZRotationDeg
                     if (m.settleSeconds > worstSettle) worstSettle = m.settleSeconds
                     if (m.earlyFrameDeltaDeg > worstEarly) worstEarly = m.earlyFrameDeltaDeg
-                    assertTrue("snap at throw time ($desc): ${m.earlyFrameDeltaDeg} deg/frame",
-                        m.earlyFrameDeltaDeg <= MAX_EARLY_FRAME_DELTA_DEG)
                     assertTrue("face not up at rest ($desc): dotZ=${m.finalNormalDotZ}",
                         m.finalNormalDotZ > 0.999f)
                     assertTrue("number not upright at rest ($desc): dotX=${m.finalBaselineDotX}",
