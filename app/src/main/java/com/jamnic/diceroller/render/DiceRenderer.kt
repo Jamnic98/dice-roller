@@ -8,6 +8,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
 import com.jamnic.diceroller.geometry.Polyhedra
@@ -102,15 +103,19 @@ fun DrawScope.drawDie(
         // Face-glued text frame. Model-space glyph axes: right = textBaseline
         // (maps to world +X, i.e. screen right, once settled), down = normal x
         // right (maps to world +Y, i.e. screen down, once settled). The number
-        // is anchored at the visual center of the projected polygon and oriented
-        // along the face's projected axes, so it inherits the face's rotation,
-        // skew and foreshortening and stays centered on the face.
+        // is anchored at the PROJECTED 3D CENTROID — the same point the axes
+        // are measured at — so the glyph (which fits inside the face's
+        // inscribed circle in face coordinates by construction, see TextFit)
+        // maps inside the projected polygon: an affine map preserves
+        // containment. Anchoring at the 2D vertex average instead mismatches
+        // anchor and axes under perspective, which made glyphs on grazing
+        // faces spill out of their face and get covered by the neighbouring
+        // face drawn later (sharp cut-off numbers). The number is additionally
+        // clipped to the face polygon in the draw loop as a safety net.
         val rightWorld = q.rotate(face.textBaseline)
         val downWorld = q.rotate(face.normal.cross(face.textBaseline))
         val glyphUnit = modelToPx * face.radius
         val originProjected = project(c3)
-        val visualCenter = points.reduce { a, b -> Offset(a.x + b.x, a.y + b.y) } *
-            (1f / points.size)
         val axisRight = project(c3 + rightWorld * glyphUnit) - originProjected
         val axisDown = project(c3 + downWorld * glyphUnit) - originProjected
         // Proper camera-based visibility: the camera sits at (0, 0, cameraDist)
@@ -122,9 +127,9 @@ fun DrawScope.drawDie(
         val visible = nWorld.dot(toCamera) > VISIBILITY_EPS * toCamera.length()
         val textMatrix = buildTextMatrix(
             visible,
-            visualCenter,
-            visualCenter + axisRight,
-            visualCenter + axisDown,
+            originProjected,
+            originProjected + axisRight,
+            originProjected + axisDown,
         )
 
         val brightness = (AMBIENT + DIFFUSE * max(0f, nWorld.dot(LIGHT))).coerceIn(0f, 1f)
@@ -156,7 +161,10 @@ fun DrawScope.drawDie(
         drawPath(path, Color.Black.copy(alpha = 0.35f), style = Stroke(width = 2f))
 
         if (pf.textMatrix != null) {
-            drawFaceNumber(pf)
+            // Clip the number to its own face polygon: it can never spill onto
+            // a neighbouring face (which is drawn later and would cover the
+            // spill, cutting the glyph) or onto the background.
+            clipPath(path) { drawFaceNumber(pf) }
         }
     }
 }
