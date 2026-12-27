@@ -25,13 +25,14 @@ private const val CAMERA_DISTANCE_FACTOR = 3.5f
 private const val VISIBILITY_EPS = 0.02f
 private val LIGHT = Vec3(0.35f, 0.5f, 1f).normalized()
 
-/** Glyph-space text size: 1 glyph unit ≈ one face radius in px. */
-private const val TEXT_SIZE_GLYPH_UNITS = 0.9f
 /**
  * Text is laid out in a glyph space [GLYPH_SPACE_SCALE] times larger than the
  * face frame and scaled down by the matrix. Laying text out at ~1px textSize
  * (then scaling up) rounds baselines and glyph advances to whole pixels and
- * visibly shifts numbers off the face center.
+ * visibly shifts numbers off the face center. The frame is radius-based
+ * (GLYPH_SPACE_SCALE glyph units = one face circumradius); the text em size
+ * itself comes from [TextFit] (inradius-based, so high-face-count solids get
+ * smaller numbers that fit their smaller faces).
  */
 private const val GLYPH_SPACE_SCALE = 256f
 /** Skip numbers whose apparent glyph unit is below this many px (illegible). */
@@ -198,7 +199,13 @@ private fun buildTextMatrix(
 private fun DrawScope.drawFaceNumber(pf: ProjectedFace) {
     val matrix = pf.textMatrix ?: return
     drawIntoCanvas { canvas ->
-        val baseSize = TEXT_SIZE_GLYPH_UNITS * GLYPH_SPACE_SCALE
+        // The glyph-space frame is radius-based (GLYPH_SPACE_SCALE units = one
+        // face circumradius), while [TextFit] sizes the em from the face
+        // INRADIUS in model units — so convert with GLYPH_SPACE_SCALE/radius.
+        // Solids whose faces have a small inradius/radius ratio (D4/D8/D20
+        // triangles) get proportionally smaller numbers that fit the face.
+        val glyphUnitsPerModelUnit = GLYPH_SPACE_SCALE / pf.face.radius
+        val baseSize = TextFit.textEmModelUnits(pf.face) * glyphUnitsPerModelUnit
         val paint = Paint().apply {
             isAntiAlias = true
             color = android.graphics.Color.WHITE
@@ -207,8 +214,8 @@ private fun DrawScope.drawFaceNumber(pf: ProjectedFace) {
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         }
         // Shrink multi-character labels (D100 "00".."90") so they fit the face:
-        // keep the measured width within ~1.6 face radii (glyph units).
-        val maxWidth = 1.6f * GLYPH_SPACE_SCALE
+        // keep the measured width within the inradius-based cap.
+        val maxWidth = TextFit.maxLabelWidthModelUnits(pf.face) * glyphUnitsPerModelUnit
         val measured = paint.measureText(pf.label)
         if (measured > maxWidth) {
             paint.textSize = baseSize * maxWidth / measured

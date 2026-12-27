@@ -111,4 +111,35 @@ object PhysicsConfig {
     const val SHAKE_PEAK_CONFIRM_DROP = 0.5f
     /** Standard gravity (m/s^2), the at-rest accelerometer magnitude. */
     const val GRAVITY = 9.81f
+
+    // --- Roll duration: minimum tumble window (a proper ~3 s dice roll) ---
+    /**
+     * Minimum time a thrown roll keeps visibly tumbling before it may settle
+     * (s). Settle detection is suspended during the window and damping is
+     * scaled by [TUMBLE_DAMPING_SCALE], so the throw's own energy carries the
+     * roll for ~3 s total. No energy is ever added — damping is only reduced.
+     */
+    const val MIN_TUMBLE_SECONDS = 1.8f
+    /** Damping multiplier inside the tumble window (0..1); smaller = longer roll. */
+    const val TUMBLE_DAMPING_SCALE = 0.15f
+    /**
+     * Tumble-window length restarted by each continued-shake [energize] (s).
+     * Shakes arriving faster than this keep the dice rolling indefinitely;
+     * when the shaking stops, the window expires and the dice decelerate.
+     */
+    const val SHAKE_TAIL_SECONDS = 0.6f
+    /**
+     * Gap between shake events that starts a NEW roll (result re-picked)
+     * instead of energizing the current one (s).
+     */
+    const val SHAKE_SESSION_GAP_SECONDS = 0.8f
+    /** Impulse added per continued-shake energize at strength 0 / 1 (dp/s). */
+    const val ENERGIZE_IMPULSE_MIN = 150f
+    const val ENERGIZE_IMPULSE_MAX = 350f
+    /** Speed cap after an energize so continuous shaking cannot run away (dp/s). */
+    const val ENERGIZE_MAX_SPEED_DP = 500f
+    /** Total spin cap after an energize (rad/s). */
+    const val ENERGIZE_MAX_SPIN_RAD_S = 30f
+    /** Free-spin cap after an energize, so long shaking sessions cannot accumulate spin (rad/s). */
+    const val ENERGIZE_FREE_SPIN_CAP_RAD_S = 10f
 }

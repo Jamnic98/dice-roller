@@ -81,6 +81,30 @@ class PhysicsEngine(
     var boundaryRadius: Float = 0f
         private set
 
+    // --- Minimum tumble window (user-requested ~3 s rolls) ---
+    /** Seconds since the last throw/energize; only meaningful while [tumbleWindow] > 0. */
+    private var tumbleElapsed = 0f
+    /** Current tumble-window length (s); 0 = inactive. Set by throws and [energize]. */
+    private var tumbleWindow = 0f
+    /**
+     * True while the minimum-tumble window runs: settle detection is suspended
+     * and damping is reduced (never negative — no energy is ever added), so a
+     * throw keeps visibly tumbling for [PhysicsConfig.MIN_TUMBLE_SECONDS].
+     */
+    private val tumbleActive: Boolean get() = tumbleWindow > 0f && tumbleElapsed < tumbleWindow
+
+    /** Starts the minimum-tumble window for [seconds]. */
+    private fun startTumbleWindow(seconds: Float) {
+        tumbleElapsed = 0f
+        tumbleWindow = seconds
+    }
+
+    /** Clears the tumble window (motion cancelled or all dice settled). */
+    private fun clearTumbleWindow() {
+        tumbleElapsed = 0f
+        tumbleWindow = 0f
+    }
+
     /** Updates the containment circle and all die radii (dp). Idempotent. */
     fun setGeometry(boundaryRadiusDp: Float, dieRadiusDp: Float) {
         boundaryRadius = boundaryRadiusDp
@@ -102,6 +126,7 @@ class PhysicsEngine(
     fun setSolid(newSolid: Polyhedra.Solid) {
         if (newSolid === solid) return
         solid = newSolid
+        clearTumbleWindow()
         for (s in sims) {
             s.cancelMotion()
             s.body.orientation = Quaternion.IDENTITY
@@ -118,6 +143,7 @@ class PhysicsEngine(
     fun setDieCount(count: Int) {
         require(count >= 1) { "need at least one die, was $count" }
         if (count == sims.size) return
+        clearTumbleWindow()
         while (sims.size > count) sims.removeAt(sims.lastIndex)
         while (sims.size < count) sims.add(DieSim(DieBody(radius = die.radius)))
         for (s in sims) {
@@ -173,6 +199,7 @@ class PhysicsEngine(
             PhysicsConfig.TUMBLE_SPIN_MIN,
             PhysicsConfig.TUMBLE_SPIN_MAX,
         )
+        clearTumbleWindow() // legacy in-place tumble: no minimum-duration window
     }
 
     /**
@@ -198,6 +225,7 @@ class PhysicsEngine(
                 PhysicsConfig.TUMBLE_SPIN_MAX,
             )
         }
+        clearTumbleWindow() // legacy in-place tumble: no minimum-duration window
     }
 
     /**
@@ -222,6 +250,7 @@ class PhysicsEngine(
             s * (PhysicsConfig.THROW_IMPULSE_MAX - PhysicsConfig.THROW_IMPULSE_MIN)
         sim.body.velocity = Vec3(dir.x * impulse, dir.y * impulse, 0f)
         updateRollSpin(sim, 0f)
+        startTumbleWindow(PhysicsConfig.MIN_TUMBLE_SECONDS)
     }
 
     /**
@@ -257,6 +286,57 @@ class PhysicsEngine(
             sim.body.velocity = Vec3(dir.x * impulse, dir.y * impulse, 0f)
             updateRollSpin(sim, 0f)
         }
+        startTumbleWindow(PhysicsConfig.MIN_TUMBLE_SECONDS)
+    }
+
+    /**
+     * Continued shaking: adds impulse and spin to every die WITHOUT changing
+     * the already-picked target values, and restarts the tumble window for
+     * [PhysicsConfig.SHAKE_TAIL_SECONDS]. Shakes that keep arriving within
+     * that tail keep the dice rolling indefinitely; when the shaking stops
+     * the window expires and the dice decelerate and settle on the picked
+     * result. Speed and spin are capped so vigorous shaking cannot run away.
+     */
+    fun energize(strength: Float, direction: Vec3) {
+        val s = strength.coerceIn(0f, 1f)
+        var base = Vec3(direction.x, direction.y, 0f)
+        base = if (base.length() < 1e-3f) randomDirection2d() else base.normalized()
+        val impulse = PhysicsConfig.ENERGIZE_IMPULSE_MIN +
+            s * (PhysicsConfig.ENERGIZE_IMPULSE_MAX - PhysicsConfig.ENERGIZE_IMPULSE_MIN)
+        val n = sims.size
+        for (i in sims.indices) {
+            val spread = if (n <= 1) 0f else {
+                i * PI.toFloat() / (n - 1) +
+                    (random.nextFloat() * 2f - 1f) * PhysicsConfig.THROW_DIRECTION_JITTER_RADIANS
+            }
+            val dir = rotate2d(base, spread)
+            val sim = sims[i]
+            sim.body.settled = false
+            sim.zActive = false
+            sim.belowThresholdSeconds = 0f
+            sim.rollCoupled = true
+            var v = sim.body.velocity + Vec3(dir.x * impulse, dir.y * impulse, 0f)
+            val speed = v.length()
+            if (speed > PhysicsConfig.ENERGIZE_MAX_SPEED_DP) {
+                v = v * (PhysicsConfig.ENERGIZE_MAX_SPEED_DP / speed)
+            }
+            sim.body.velocity = v
+            sim.freeSpin = sim.freeSpin + randomSpin(
+                PhysicsConfig.FREE_SPIN_MIN,
+                PhysicsConfig.FREE_SPIN_MAX,
+            )
+            val freeSpinMag = sim.freeSpin.length()
+            if (freeSpinMag > PhysicsConfig.ENERGIZE_FREE_SPIN_CAP_RAD_S) {
+                sim.freeSpin = sim.freeSpin * (PhysicsConfig.ENERGIZE_FREE_SPIN_CAP_RAD_S / freeSpinMag)
+            }
+            updateRollSpin(sim, 0f)
+            val spin = sim.body.angularVelocity.length()
+            if (spin > PhysicsConfig.ENERGIZE_MAX_SPIN_RAD_S) {
+                sim.body.angularVelocity =
+                    sim.body.angularVelocity * (PhysicsConfig.ENERGIZE_MAX_SPIN_RAD_S / spin)
+            }
+        }
+        startTumbleWindow(PhysicsConfig.SHAKE_TAIL_SECONDS)
     }
 
     /**
@@ -266,6 +346,7 @@ class PhysicsEngine(
     fun step(dtSeconds: Float): List<PhysicsEvent> {
         if (allSettled || dtSeconds <= 0f) return emptyList()
         val dt = dtSeconds.coerceAtMost(0.05f)
+        if (tumbleWindow > 0f) tumbleElapsed += dt
         val events = mutableListOf<PhysicsEvent>()
 
         for (s in sims) {
@@ -290,6 +371,7 @@ class PhysicsEngine(
             if (s.body.settled || s.zActive) continue
             detectSettle(s, dt, events)
         }
+        if (allSettled) clearTumbleWindow()
         return events
     }
 
@@ -332,7 +414,8 @@ class PhysicsEngine(
      * tumble axis follows the motion — like a real die bouncing and rolling.
      */
     private fun updateRollSpin(s: DieSim, dt: Float) {
-        s.freeSpin = s.freeSpin * exp(-PhysicsConfig.FREE_SPIN_DAMPING * dt)
+        val dampingScale = if (tumbleActive) PhysicsConfig.TUMBLE_DAMPING_SCALE else 1f
+        s.freeSpin = s.freeSpin * exp(-PhysicsConfig.FREE_SPIN_DAMPING * dampingScale * dt)
         val v = s.body.velocity
         val speed = sqrt(v.x * v.x + v.y * v.y)
         if (speed > 1e-3f) {
@@ -357,12 +440,15 @@ class PhysicsEngine(
             s.body.orientation = (dq * s.body.orientation).normalized()
         }
 
-        // Exponential damping (never adds energy). Roll-coupled dice derive their
-        // spin from velocity each frame instead of damping it directly.
+        // Exponential damping (never adds energy). Inside the minimum-tumble
+        // window damping is only REDUCED ([TUMBLE_DAMPING_SCALE]) so the
+        // throw's own energy carries a ~3 s roll; energy still only decreases.
+        val dampingScale = if (tumbleActive) PhysicsConfig.TUMBLE_DAMPING_SCALE else 1f
         if (!s.rollCoupled) {
-            s.body.angularVelocity = s.body.angularVelocity * exp(-PhysicsConfig.ANGULAR_DAMPING * dt)
+            s.body.angularVelocity =
+                s.body.angularVelocity * exp(-PhysicsConfig.ANGULAR_DAMPING * dampingScale * dt)
         }
-        s.body.velocity = s.body.velocity * exp(-PhysicsConfig.LINEAR_DAMPING * dt)
+        s.body.velocity = s.body.velocity * exp(-PhysicsConfig.LINEAR_DAMPING * dampingScale * dt)
 
         // Integrate position.
         s.body.position = s.body.position + s.body.velocity * dt
@@ -561,6 +647,12 @@ class PhysicsEngine(
      * upright into view (or it rests immediately if already upright).
      */
     private fun detectSettle(s: DieSim, dt: Float, events: MutableList<PhysicsEvent>) {
+        // Minimum tumble window: no settling while it runs, so even a weak
+        // throw keeps visibly rolling for the full window (user-requested).
+        if (tumbleActive) {
+            s.belowThresholdSeconds = 0f
+            return
+        }
         val speed = sqrt(
             s.body.velocity.x * s.body.velocity.x + s.body.velocity.y * s.body.velocity.y,
         )

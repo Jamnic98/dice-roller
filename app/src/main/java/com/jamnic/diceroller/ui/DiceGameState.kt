@@ -110,6 +110,28 @@ class DiceGameState(private val random: Random = Random.Default) {
         moving = true
     }
 
+    /** Timestamp (s) of the last shake event; -inf so the first shake starts a session. */
+    private var lastShakeSeconds = Float.NEGATIVE_INFINITY
+
+    /**
+     * Shake input. The first shake of a session — or any shake after the dice
+     * settled — starts a NEW roll (result picked first, then thrown). Shakes
+     * that keep arriving within [PhysicsConfig.SHAKE_SESSION_GAP_SECONDS]
+     * energize the current roll instead: the dice keep tumbling with the SAME
+     * picked result until the shaking stops, then they decelerate and settle
+     * on it. [timestampSeconds] must be non-decreasing (sensor timestamps).
+     */
+    fun onShake(strength: Float, direction: Vec3, timestampSeconds: Float) {
+        val newSession = !moving ||
+            timestampSeconds - lastShakeSeconds > PhysicsConfig.SHAKE_SESSION_GAP_SECONDS
+        lastShakeSeconds = timestampSeconds
+        if (newSession) {
+            throwWithStrength(strength, direction)
+        } else {
+            engine.energize(strength, direction)
+        }
+    }
+
     /** Label drawn on the face showing [faceValue] on die [dieIndex]. */
     fun labelFor(dieIndex: Int, faceValue: Int): String =
         DieLabels.label(dieType, dieIndex, faceValue)

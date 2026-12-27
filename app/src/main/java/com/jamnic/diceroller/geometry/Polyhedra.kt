@@ -41,6 +41,14 @@ object Polyhedra {
         val centroid: Vec3,
         val radius: Float, // mean distance of polygon vertices from the centroid (model units)
         /**
+         * Inradius: the minimum in-plane distance from the face centroid to any
+         * polygon edge (model units) — the radius of the largest circle centered
+         * at the centroid that fits inside the face. Triangular faces have
+         * inradius ≈ 0.5 × radius, squares ≈ 0.707 × radius, so this is the
+         * right basis for sizing face numbers on high-face-count solids.
+         */
+        val inradius: Float,
+        /**
          * Model-space unit tangent (perpendicular to [normal]) used as the text
          * baseline for the face number. Chosen so that when the face is rotated
          * onto +Z by the minimal rotation (the settle target), the baseline maps
@@ -320,11 +328,22 @@ object Polyhedra {
         val newell = newellNormal(ordered)
         val shaded = newell.normalized().let { if (it.dot(normal) < 0f) -it else it }
         val radius = ordered.map { (it - centroid).length() }.average().toFloat()
+        // Inradius: minimum distance from the centroid to any edge line. The
+        // centroid lies in the face plane, so the 3D point-to-line distance
+        // |(c-a) x (b-a)| / |b-a| is exactly the in-plane distance.
+        val inradius = ordered.indices.map { i ->
+            val a = ordered[i]
+            val b = ordered[(i + 1) % ordered.size]
+            val edge = b - a
+            val edgeLen = edge.length()
+            if (edgeLen < 1e-6f) Float.MAX_VALUE
+            else (centroid - a).cross(edge).length() / edgeLen
+        }.min()
         // Text baseline: inverse-settle rotation of world +X, so the number is
         // upright once the face is brought onto +Z (it is already perpendicular
         // to the normal because rotations preserve dot products).
         val settle = Quaternion.rotationBetween(shaded, Vec3.Z)
         val textBaseline = settle.conjugate().rotate(Vec3.X).normalized()
-        return Face(shaded, ordered, value, centroid, radius, textBaseline)
+        return Face(shaded, ordered, value, centroid, radius, inradius, textBaseline)
     }
 }

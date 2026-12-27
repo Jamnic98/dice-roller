@@ -4,6 +4,7 @@ import com.jamnic.diceroller.dice.DieLabels
 import com.jamnic.diceroller.dice.DieType
 import com.jamnic.diceroller.geometry.Polyhedra
 import com.jamnic.diceroller.geometry.Vec3
+import com.jamnic.diceroller.physics.PhysicsConfig
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -199,5 +200,66 @@ class DiceGameStateTest {
         val f2 = state.frame
         state.changeDieCount(2)
         assertTrue("changeDieCount must bump frame", state.frame > f2)
+    }
+
+    /**
+     * Shake sessions: shakes within [PhysicsConfig.SHAKE_SESSION_GAP_SECONDS]
+     * energize the current roll (no re-pick); a shake after the gap — or after
+     * the dice settled — starts a new roll (re-pick). Rolls are counted via a
+     * [CountingRandom] because `result` uses structural equality: a re-pick
+     * that rolls the same value keeps the old state reference.
+     */
+    private class CountingRandom(seed: Long) : Random() {
+        /** Counts only DiceRoller rolls (nextInt); engine randomness uses nextFloat. */
+        var rollCalls = 0
+        private val delegate = Random(seed)
+        override fun nextBits(bitCount: Int): Int = delegate.nextBits(bitCount)
+        override fun nextInt(from: Int, until: Int): Int {
+            rollCalls++
+            return delegate.nextInt(from, until)
+        }
+    }
+
+    @Test
+    fun continuedShakesEnergizeSameRollWithoutRepicking() {
+        val random = CountingRandom(11L)
+        val state = DiceGameState(random)
+        state.setGeometry(boundaryRadiusDp = 100f, dieRadiusDp = 20f)
+        state.onShake(0.6f, Vec3.X, timestampSeconds = 1.0f)
+        val rollsAfterFirst = random.rollCalls
+        assertTrue(state.moving)
+        assertTrue(state.result != null)
+        assertTrue(rollsAfterFirst > 0)
+        // Same session (within the gap): energize — NO re-pick.
+        state.onShake(0.6f, Vec3.X, timestampSeconds = 1.3f)
+        assertEquals("energize must not re-pick the result",
+            rollsAfterFirst, random.rollCalls)
+        assertTrue(state.moving)
+        // A shake after the session gap starts a NEW roll (re-picked).
+        state.onShake(
+            0.6f, Vec3.X,
+            timestampSeconds = 1.3f + PhysicsConfig.SHAKE_SESSION_GAP_SECONDS + 0.1f,
+        )
+        assertTrue("new session must re-pick the result",
+            random.rollCalls > rollsAfterFirst)
+        assertTrue(state.moving)
+    }
+
+    @Test
+    fun shakeAfterSettleStartsNewRoll() {
+        val random = CountingRandom(12L)
+        val state = DiceGameState(random)
+        state.setGeometry(boundaryRadiusDp = 100f, dieRadiusDp = 20f)
+        state.onShake(0.5f, Vec3.X, timestampSeconds = 2.0f)
+        val rollsAfterFirst = random.rollCalls
+        var t = 0f
+        while (state.moving && t < 10f) {
+            state.step(dt)
+            t += dt
+        }
+        assertTrue("did not settle", !state.moving)
+        state.onShake(0.5f, Vec3.X, timestampSeconds = 2.0f + t + 1.0f)
+        assertTrue("shake after settle must start a new roll", state.moving)
+        assertTrue("shake after settle must re-pick", random.rollCalls > rollsAfterFirst)
     }
 }

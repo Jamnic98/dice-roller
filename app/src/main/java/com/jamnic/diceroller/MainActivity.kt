@@ -133,7 +133,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             timestampSeconds,
         )
         if (shake != null) {
-            gameState.throwWithStrength(shake.strength, shake.direction)
+            gameState.onShake(shake.strength, shake.direction, timestampSeconds)
         }
     }
 
