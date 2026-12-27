@@ -1,5 +1,6 @@
 package com.jamnic.diceroller.render
 
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Typeface
 import androidx.compose.ui.geometry.Offset
@@ -12,7 +13,8 @@ import androidx.compose.ui.graphics.nativeCanvas
 import com.jamnic.diceroller.geometry.Polyhedra
 import com.jamnic.diceroller.geometry.Vec3
 import com.jamnic.diceroller.physics.DieBody
-import kotlin.math.atan2
+import kotlin.math.abs
+import kotlin.math.hypot
 import kotlin.math.max
 
 /* Rendering-only visual constants (not physics tuning). */
@@ -22,6 +24,11 @@ private const val CAMERA_DISTANCE_FACTOR = 3.5f
 private const val FRONT_FACE_Z = 0.05f
 private val LIGHT = Vec3(0.35f, 0.5f, 1f).normalized()
 
+/** Glyph-space text size: 1 glyph unit ≈ one face radius in px. */
+private const val TEXT_SIZE_GLYPH_UNITS = 0.9f
+/** Skip numbers whose apparent glyph unit is below this many px (illegible). */
+private const val MIN_GLYPH_UNIT_PX = 6f
+
 private class ProjectedFace(
     val face: Polyhedra.Face,
     val points: List<Offset>,
@@ -29,15 +36,19 @@ private class ProjectedFace(
     val normalWorld: Vec3,
     val centroid: Offset,
     val brightness: Float,
-    val textAngleRad: Float,
-    val faceRadiusPx: Float,
+    /** Glyph-space -> screen affine transform, null when back-facing/degenerate. */
+    val textMatrix: Matrix?,
 )
 
 /**
  * Draws one die with a simple perspective projection (camera on +Z looking
  * along -Z), painter's algorithm over faces sorted by mean depth, flat
- * shading, and face numbers that rotate with their face. Numbers are only
- * drawn on front-facing faces (rotated normal z > 0).
+ * shading, and face numbers that are glued to their face: each number is
+ * drawn through the affine transform that maps the face's own tangent frame
+ * (right = [Polyhedra.Face.textBaseline], down = normal x right) onto the
+ * screen, so it rotates, skews and foreshortens exactly with the face like a
+ * number printed on a real die. Numbers are only drawn on front-facing,
+ * non-degenerate faces.
  *
  * @param centerPx screen center in pixels
  * @param pixelsPerDp converts the body's dp position to pixels
@@ -74,17 +85,23 @@ fun DrawScope.drawDie(
 
         val c3 = world.reduce { a, b -> a + b } * (1f / world.size)
         val centroid = project(c3)
-        val perspScale = cameraDist / (cameraDist - c3.z)
 
-        // Text rotation: project the centroid and a point offset along the
-        // face's canonical text baseline; the 2D direction between them is
-        // the text baseline angle (upright once the face settles onto +Z).
-        val baselineWorld = q.rotate(face.textBaseline)
-        val o0 = project(c3)
-        val o1 = project(c3 + baselineWorld * (modelToPx * 0.5f))
-        val dx = o1.x - o0.x
-        val dy = o1.y - o0.y
-        val textAngle = if (dx * dx + dy * dy > 1e-6f) atan2(dy, dx) else 0f
+        // Face-glued text frame. Model-space glyph axes: right = textBaseline
+        // (maps to world +X, i.e. screen right, once settled), down = normal x
+        // right (maps to world +Y, i.e. screen down, once settled). Projecting
+        // centroid, centroid+right and centroid+down through the same
+        // perspective projection yields the exact affine transform of the face
+        // plane, so the number inherits the face's rotation, skew and
+        // foreshortening.
+        val rightWorld = q.rotate(face.textBaseline)
+        val downWorld = q.rotate(face.normal.cross(face.textBaseline))
+        val glyphUnit = modelToPx * face.radius
+        val textMatrix = buildTextMatrix(
+            nWorld,
+            project(c3),
+            project(c3 + rightWorld * glyphUnit),
+            project(c3 + downWorld * glyphUnit),
+        )
 
         val brightness = (AMBIENT + DIFFUSE * max(0f, nWorld.dot(LIGHT))).coerceIn(0f, 1f)
         ProjectedFace(
@@ -94,8 +111,7 @@ fun DrawScope.drawDie(
             normalWorld = nWorld,
             centroid = centroid,
             brightness = brightness,
-            textAngleRad = textAngle,
-            faceRadiusPx = face.radius * modelToPx * perspScale,
+            textMatrix = textMatrix,
         )
     }.sortedBy { it.depth } // painter's algorithm: far faces first
 
@@ -114,35 +130,61 @@ fun DrawScope.drawDie(
         drawPath(path, shaded)
         drawPath(path, Color.Black.copy(alpha = 0.35f), style = Stroke(width = 2f))
 
-        if (pf.normalWorld.z > FRONT_FACE_Z) {
+        if (pf.textMatrix != null) {
             drawFaceNumber(pf)
         }
     }
 }
 
-/** Draws the face value at the projected centroid, rotated into the face plane. */
+/**
+ * Affine transform mapping glyph space (origin at the face centroid, +x along
+ * the face's text baseline, +y down the face) onto the screen. Returns null
+ * for back-facing or near-degenerate (edge-on) faces so no mirrored or
+ * garbled numbers are drawn.
+ */
+private fun buildTextMatrix(
+    normalWorld: Vec3,
+    p0: Offset,
+    p1: Offset,
+    p2: Offset,
+): Matrix? {
+    if (normalWorld.z <= FRONT_FACE_Z) return null
+    val ax = p1.x - p0.x
+    val ay = p1.y - p0.y
+    val bx = p2.x - p0.x
+    val by = p2.y - p0.y
+    val unitPx = hypot(ax, ay)
+    if (unitPx < MIN_GLYPH_UNIT_PX) return null
+    // Reject near-singular frames (face almost edge-on): the projected axes
+    // are nearly parallel, so the transform would squash text into garbage.
+    val det = ax * by - ay * bx
+    if (abs(det) < 0.02f * unitPx * unitPx) return null
+    val matrix = Matrix()
+    val src = floatArrayOf(0f, 0f, 1f, 0f, 0f, 1f)
+    val dst = floatArrayOf(p0.x, p0.y, p1.x, p1.y, p2.x, p2.y)
+    return if (matrix.setPolyToPoly(src, 0, dst, 0, 3)) matrix else null
+}
+
+/** Draws the face value through the face's own glyph-space transform. */
 private fun DrawScope.drawFaceNumber(pf: ProjectedFace) {
-    val textSize = pf.faceRadiusPx * 0.9f
-    if (textSize < 8f) return
+    val matrix = pf.textMatrix ?: return
     drawIntoCanvas { canvas ->
         val paint = Paint().apply {
             isAntiAlias = true
             color = android.graphics.Color.WHITE
             textAlign = Paint.Align.CENTER
-            this.textSize = textSize
+            textSize = TEXT_SIZE_GLYPH_UNITS
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         }
         val native = canvas.nativeCanvas
         native.save()
-        native.rotate(
-            Math.toDegrees(pf.textAngleRad.toDouble()).toFloat(),
-            pf.centroid.x,
-            pf.centroid.y,
-        )
+        native.concat(matrix)
+        // Baseline offset ≈ half the cap height so the glyph is vertically
+        // centered on the face centroid in glyph space.
         native.drawText(
             pf.face.value.toString(),
-            pf.centroid.x,
-            pf.centroid.y + textSize * 0.35f,
+            0f,
+            TEXT_SIZE_GLYPH_UNITS * 0.35f,
             paint,
         )
         native.restore()
