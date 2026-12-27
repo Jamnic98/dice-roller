@@ -26,6 +26,13 @@ private val LIGHT = Vec3(0.35f, 0.5f, 1f).normalized()
 
 /** Glyph-space text size: 1 glyph unit ≈ one face radius in px. */
 private const val TEXT_SIZE_GLYPH_UNITS = 0.9f
+/**
+ * Text is laid out in a glyph space [GLYPH_SPACE_SCALE] times larger than the
+ * face frame and scaled down by the matrix. Laying text out at ~1px textSize
+ * (then scaling up) rounds baselines and glyph advances to whole pixels and
+ * visibly shifts numbers off the face center.
+ */
+private const val GLYPH_SPACE_SCALE = 256f
 /** Skip numbers whose apparent glyph unit is below this many px (illegible). */
 private const val MIN_GLYPH_UNIT_PX = 6f
 
@@ -88,19 +95,23 @@ fun DrawScope.drawDie(
 
         // Face-glued text frame. Model-space glyph axes: right = textBaseline
         // (maps to world +X, i.e. screen right, once settled), down = normal x
-        // right (maps to world +Y, i.e. screen down, once settled). Projecting
-        // centroid, centroid+right and centroid+down through the same
-        // perspective projection yields the exact affine transform of the face
-        // plane, so the number inherits the face's rotation, skew and
-        // foreshortening.
+        // right (maps to world +Y, i.e. screen down, once settled). The number
+        // is anchored at the visual center of the projected polygon and oriented
+        // along the face's projected axes, so it inherits the face's rotation,
+        // skew and foreshortening and stays centered on the face.
         val rightWorld = q.rotate(face.textBaseline)
         val downWorld = q.rotate(face.normal.cross(face.textBaseline))
         val glyphUnit = modelToPx * face.radius
+        val originProjected = project(c3)
+        val visualCenter = points.reduce { a, b -> Offset(a.x + b.x, a.y + b.y) } *
+            (1f / points.size)
+        val axisRight = project(c3 + rightWorld * glyphUnit) - originProjected
+        val axisDown = project(c3 + downWorld * glyphUnit) - originProjected
         val textMatrix = buildTextMatrix(
             nWorld,
-            project(c3),
-            project(c3 + rightWorld * glyphUnit),
-            project(c3 + downWorld * glyphUnit),
+            visualCenter,
+            visualCenter + axisRight,
+            visualCenter + axisDown,
         )
 
         val brightness = (AMBIENT + DIFFUSE * max(0f, nWorld.dot(LIGHT))).coerceIn(0f, 1f)
@@ -160,7 +171,11 @@ private fun buildTextMatrix(
     val det = ax * by - ay * bx
     if (abs(det) < 0.02f * unitPx * unitPx) return null
     val matrix = Matrix()
-    val src = floatArrayOf(0f, 0f, 1f, 0f, 0f, 1f)
+    // Source triangle is GLYPH_SPACE_SCALE units per face-frame unit so text
+    // layout happens at a large text size (no sub-pixel rounding), while the
+    // destination triangle is one face-frame unit per axis.
+    val s = GLYPH_SPACE_SCALE
+    val src = floatArrayOf(0f, 0f, s, 0f, 0f, s)
     val dst = floatArrayOf(p0.x, p0.y, p1.x, p1.y, p2.x, p2.y)
     return if (matrix.setPolyToPoly(src, 0, dst, 0, 3)) matrix else null
 }
@@ -169,22 +184,23 @@ private fun buildTextMatrix(
 private fun DrawScope.drawFaceNumber(pf: ProjectedFace) {
     val matrix = pf.textMatrix ?: return
     drawIntoCanvas { canvas ->
+        val textSize = TEXT_SIZE_GLYPH_UNITS * GLYPH_SPACE_SCALE
         val paint = Paint().apply {
             isAntiAlias = true
             color = android.graphics.Color.WHITE
             textAlign = Paint.Align.CENTER
-            textSize = TEXT_SIZE_GLYPH_UNITS
+            this.textSize = textSize
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         }
         val native = canvas.nativeCanvas
         native.save()
         native.concat(matrix)
         // Baseline offset ≈ half the cap height so the glyph is vertically
-        // centered on the face centroid in glyph space.
+        // centered on the face center in glyph space.
         native.drawText(
             pf.face.value.toString(),
             0f,
-            TEXT_SIZE_GLYPH_UNITS * 0.35f,
+            textSize * 0.35f,
             paint,
         )
         native.restore()
